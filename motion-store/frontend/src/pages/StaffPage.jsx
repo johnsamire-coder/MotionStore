@@ -430,6 +430,15 @@ function PayrollTab({ settings, salaryOpen, askUnlock, onLocked }) {
   const call = async (fn, okMsg) => { setBusy(true); setErr(''); try { const r = await fn(); if (r?.data?.id) setRun(r.data); if (okMsg) flash(okMsg); loadList(); return r; } catch (e) { if (!lockedErr(e)) setErr(errOf(e)); return null; } finally { setBusy(false); } };
   const create = () => call(() => axiosClient.post('/staff-payroll/', nf), 'اتحسب المسير ✅ راجعه قبل الاعتماد');
   const approve = () => { if (!window.confirm('بعد الاعتماد: أيام الحضور بتتقفل، والخصومات والمكافآت بتتحسب، والسلف بتتخصم، والقيد بيتعمل. متأكد؟')) return; call(() => axiosClient.post(`/staff-payroll/${run.id}/approve/`, { manager_password: pwd }), 'اتعمد ✅'); };
+  const cancelRun = async () => {  // PAYROLL_CANCEL
+    const paid = run.lines.filter((l) => l.paid);
+    const msg = `إلغاء المسير ${run.number} نهائي؟\n\n- الخصومات والمكافآت هترجع تستنى المسير الجاي\n- السلف والبضاعة اللي اتخصمت هترجع على الموظفين\n- أيام الحضور هتتفتح للتعديل\n- القيد هيتعمله قيد عكسي`
+      + (paid.length ? `\n- المرتبات اللي اتصرفت (${paid.length} موظف) هترجع للخزنة اللي اتصرفت منها` : '');
+    if (!window.confirm(msg)) return;
+    const reason = window.prompt('سبب الإلغاء:'); if (!reason || !reason.trim()) return;
+    const r = await call(() => axiosClient.post(`/staff-payroll/${run.id}/cancel/`, { reason, manager_password: pwd }), `المسير ${run.number} اتلغى ✅`);
+    if (r) setRun(null);
+  };
   const removeDraft = async () => { if (!window.confirm('تلغي المسودة دي؟')) return; const r = await call(() => axiosClient.delete(`/staff-payroll/${run.id}/`), 'المسودة اتلغت'); if (r) setRun(null); };
   const pay = async () => { const r = await call(() => axiosClient.post(`/staff-payroll/${run.id}/pay/`, { treasury_id: payBox.treasury_id, line_ids: payBox.ids, manager_password: pwd }), null); if (r) { flash(`اتصرف ${money(r.data.paid_now)} ✅`); setPayBox(null); } };
   const saveEdit = async () => { const r = await call(() => axiosClient.post(`/staff-payroll/${run.id}/edit-line/`, { line_id: edit.line.id, changes: edit.changes, note: edit.note }), 'اتعدل ✅'); if (r) setEdit(null); };
@@ -571,6 +580,7 @@ function PayrollTab({ settings, salaryOpen, askUnlock, onLocked }) {
           <button className="h-9 px-3 rounded-lg text-xs font-black text-rose-700 border border-rose-200 bg-rose-50 cursor-pointer" disabled={busy} onClick={removeDraft}>إلغاء المسودة</button>
         </>}
         {!draft && unpaid.length > 0 && <button className={btn()} onClick={() => setPayBox({ ids: null, treasury_id: '', total: run.unpaid })}>صرف الكل ({money(run.unpaid)})</button>}
+        {!draft && <button className="h-9 px-3 rounded-lg text-xs font-black text-rose-700 border border-rose-200 bg-rose-50 cursor-pointer" disabled={busy} onClick={cancelRun}>إلغاء المسير</button>}
         <span className="text-[11px] text-slate-400">{draft ? 'المسودة بتتعدل وتتحسب تاني براحتك. الاعتماد بيقفل الأيام ويعمل القيد.' : run.approved_by ? `اتعمد بواسطة ${run.approved_by}` : ''}</span>
       </div>
       {edit && (

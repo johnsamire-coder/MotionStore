@@ -748,6 +748,60 @@ def delete_draft(tenant, run_id):
 
 
 @transaction.atomic
+def cancel_payroll(tenant, run_id, reason, user=None):
+    """ PAYROLL_CANCEL: undo an approved / paid payroll run made by mistake, then remove it:
+    paid salaries go back to the treasury they came from, its journal entries are reversed, the deductions and
+    bonuses it settled wait for the next payroll again, the advances/goods it took back and the shortfalls it
+    carried are removed, and the attendance days it locked can be edited again. """
+    from collections import defaultdict as _dd
+    from apps.accounting.models import JournalEntry
+    from apps.accounting.services import create_balanced_journal_entry
+    from apps.accounting.auto_journals import _next_number
+    from apps.treasury.models import TreasuryTransactionType
+    from apps.treasury.services import record_treasury_transaction
+    from apps.audit.services import record_audit
+    run = PayrollRun.objects.select_for_update().get(tenant=tenant, pk=run_id)
+    reason = (reason or '').strip()
+    if not reason:
+        raise ValidationError('اكتب سبب إلغاء المسير')
+    lines = list(run.lines.select_related('employee', 'paid_treasury'))
+    emp_ids = [l.employee_id for l in lines]
+    later = (PayrollRun.objects.filter(tenant=tenant, lines__employee_id__in=emp_ids, period_end__gt=run.period_end)
+             .exclude(pk=run.pk).distinct().values_list('number', flat=True))
+    if later:
+        raise ValidationError(f'فيه مسير بعده لنفس الموظفين ({", ".join(later)}) - الغيه الأول، بعدين الغي ده')
+    rid = str(run.id)
+    snapshot = {'number': run.number, 'status': run.status, 'from': run.period_start.isoformat(), 'to': run.period_end.isoformat(),
+                'lines': [{'employee': l.employee.name, 'net': str(l.net), 'paid': str(l.paid_amount)} for l in lines]}
+    # 1) paid salaries back to their treasury
+    back = _dd(Decimal)
+    for l in lines:
+        if l.paid_at and l.paid_amount and l.paid_treasury_id:
+            back[l.paid_treasury_id] += l.paid_amount
+    for tr_id, amt in back.items():
+        record_treasury_transaction(treasury_id=tr_id, transaction_type=TreasuryTransactionType.DEPOSIT, amount=amt,
+                                    source_document_type='PayrollCancel', source_document_id=run.number,
+                                    description=f"إلغاء مسير {run.number} - رجوع المرتبات اللي اتصرفت ({reason})")
+    # 2) reverse its journal entries (nothing is deleted from the books)
+    for je in JournalEntry.objects.filter(tenant=tenant, source_document_type__in=('PayrollRun', 'PayrollPayment'), source_document_id=rid):
+        data = [{'account_code': x.account.code, 'debit': x.credit, 'credit': x.debit, 'desc': f"Cancel {x.description or ''}"[:255]}
+                for x in je.lines.select_related('account')]
+        if data:
+            create_balanced_journal_entry(tenant=tenant, entry_number=_next_number(tenant, f"JV-CANCEL-{je.entry_number}"), entry_date=datetime.date.today(),
+                                          source_document_type='PayrollCancel', source_document_id=rid,
+                                          notes=f"Cancel {je.entry_number} (payroll {run.number} cancelled: {reason})"[:255], lines_data=data)
+    # 3) employee accounts: settled deductions/bonuses wait again; recoveries / carried shortfalls of this run go away
+    EmployeeLedgerEntry.objects.filter(tenant=tenant, settled_run=rid, kind__in=(LedgerKind.RECOVERY, LedgerKind.CARRY)).delete()
+    EmployeeLedgerEntry.objects.filter(tenant=tenant, settled_run=rid).update(settled_run='')
+    # 4) attendance days can be edited again
+    AttendanceDay.objects.filter(employee_id__in=emp_ids, date__gte=run.period_start, date__lte=run.period_end).update(locked=False)
+    record_audit('REVERSE', 'staff', 'PayrollRun', rid, old_values=snapshot, new_values={'reason': reason},
+                 actor_id=getattr(user, 'id', None), actor_email=getattr(user, 'username', None), tenant=tenant)
+    run.delete()
+    return snapshot
+
+
+@transaction.atomic
 def approve_payroll(tenant, run_id, user=None):
     """ Locks the attendance days, settles the bonuses/deductions, takes back advances/goods (RECOVERY),
     keeps any shortfall for next time (CARRY) and posts the payroll entry. """

@@ -404,6 +404,21 @@ class PayrollViewSet(viewsets.ViewSet):
             return _err(e)
 
     @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        """ PAYROLL_CANCEL: undo an approved / paid run (manager password + reason) """
+        t = _tenant(request)
+        who = _approver(request, t)
+        if who is None:
+            return Response({'detail': 'إلغاء المسير محتاج باسورد المدير'}, status=403)
+        try:
+            snap = services.cancel_payroll(t, pk, request.data.get('reason'), who)
+            return Response({'ok': True, 'cancelled': snap['number']})
+        except services.PayrollRun.DoesNotExist:
+            return Response({'detail': 'المسير مش موجود'}, status=404)
+        except ValidationError as e:
+            return _err(e)
+
+    @action(detail=True, methods=['post'])
     def recalc(self, request, pk=None):
         t = _tenant(request)
         try:

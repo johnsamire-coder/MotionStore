@@ -197,6 +197,41 @@ class PayrollTest(StockBandsFollowSalesTest):
         self._fill(other, sat + datetime.timedelta(days=3), sat + datetime.timedelta(days=13))   # 3 unknown days in week 1: not counted
         self.assertEqual(services.missed_off_days(other, sat + datetime.timedelta(days=3), sat + datetime.timedelta(days=13), 5), 1)
 
+    def test_cancel_an_approved_and_paid_payroll(self):
+        self._fill(self.emp, self.start, self.end)
+        services.add_ledger_entry(self.tenant, self.emp, 'ADVANCE', '600', self._d(5), '', self.safe, '200', self.boss, self.boss)
+        services.add_ledger_entry(self.tenant, self.emp, 'BONUS', '150', self._d(6), 'تارجت', None, None, self.boss, self.boss)
+        services.add_ledger_entry(self.tenant, self.emp, 'DEDUCTION', '50', self._d(6), 'كسر', None, None, self.boss, self.boss)
+        c = self._c(self.boss)
+        run_id = c.post('/api/v1/staff-payroll/', {'cycle': 'MONTHLY', 'from': self.start.isoformat(), 'to': self.end.isoformat()}, format='json').data['id']
+        net_first = PayrollRun.objects.get(pk=run_id).lines.get().net
+        self.assertEqual(c.post(f'/api/v1/staff-payroll/{run_id}/approve/', {}, format='json').status_code, 200)
+        self.assertEqual(c.post(f'/api/v1/staff-payroll/{run_id}/pay/', {'treasury_id': str(self.safe.id)}, format='json').status_code, 200)
+        self.assertEqual(c.post(f'/api/v1/staff-payroll/{run_id}/cancel/', {'reason': ''}, format='json').status_code, 400)       # reason needed
+        self.assertEqual(self._c(self.acc).post(f'/api/v1/staff-payroll/{run_id}/cancel/', {'reason': 'غلط'}, format='json').status_code, 403)
+        r = c.post(f'/api/v1/staff-payroll/{run_id}/cancel/', {'reason': 'اتعمل بالغلط'}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertFalse(PayrollRun.objects.filter(pk=run_id).exists())
+        self.safe.refresh_from_db()
+        self.assertEqual(self.safe.current_balance, D('20000') - D('600'))                      # salary back, advance still out
+        owed, pend_ded, pend_bon = services.employee_balance(self.emp)
+        self.assertEqual(owed, D('600.00'))
+        self.assertFalse(EmployeeLedgerEntry.objects.filter(kind__in=['RECOVERY', 'CARRY']).exists())
+        self.assertFalse(EmployeeLedgerEntry.objects.exclude(settled_run='').exists())
+        self.assertFalse(AttendanceDay.objects.filter(locked=True).exists())
+        self.assertEqual((self._net('5110'), self._net('2030'), self._net('4030'), self._net('1060')), (D('0'), D('0'), D('0'), D('600.00')))
+        self._balanced()
+        run2 = services.create_payroll(self.tenant, 'MONTHLY', self.start, self.end)          # the same run can be made again
+        self.assertEqual(run2.lines.get().net, net_first)
+
+    def test_cancel_refused_when_a_later_run_exists(self):
+        self._fill(self.emp, self.start, self.end + datetime.timedelta(days=7))
+        r1 = services.create_payroll(self.tenant, 'MONTHLY', self.start, self.end)
+        services.approve_payroll(self.tenant, r1.id, self.boss)
+        services.create_payroll(self.tenant, 'MONTHLY', self.end + datetime.timedelta(days=1), self.end + datetime.timedelta(days=7))
+        with self.assertRaises(ValidationError):
+            services.cancel_payroll(self.tenant, r1.id, 'x', self.boss)
+
     def test_missing_days_and_overlap_block_the_run(self):
         self._fill(self.emp, self.start, self._d(9))       # the rest of the month never entered
         with self.assertRaises(ValidationError) as cm:
