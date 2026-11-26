@@ -29,7 +29,11 @@ const TX = {
 export default function SalesInvoicesPage() {
   const { lang, isRTL } = useLanguage();
   const T = TX[lang] || TX.ar;
-  const [f, setF] = useState({ from: today(), to: today(), cashier: '', terminal: '', method: '', q: '' });
+  const [f, setF] = useState({ from: today(), to: today(), cashier: '', terminal: '', method: '', q: '', shift: '' });
+  const [shiftList, setShiftList] = useState([]);  // SHIFT_FILTER
+  useEffect(() => { (async () => {
+    try { const d0 = new Date(); d0.setDate(d0.getDate() - 30); const r = await axiosClient.get(`/shifts/?all=1&date_from=${d0.toISOString().slice(0, 10)}`); setShiftList((Array.isArray(r.data) ? r.data : (r.data?.results || [])).sort((a, b) => String(b.opened_at).localeCompare(String(a.opened_at)))); } catch (e) { /* ignore */ }
+  })(); }, []);
   const [rows, setRows] = useState([]);
   const [users, setUsers] = useState([]);
   const [terms, setTerms] = useState([]);
@@ -47,7 +51,8 @@ export default function SalesInvoicesPage() {
   const load = async (x = f) => {
     setLoading(true);
     const p = new URLSearchParams({ all: '1' });
-    if (x.from) p.append('date_from', x.from); if (x.to) p.append('date_to', x.to);
+    if (x.shift) p.append('shift', x.shift);
+    else { if (x.from) p.append('date_from', x.from); if (x.to) p.append('date_to', x.to); }
     if (x.cashier) p.append('cashier', x.cashier); if (x.terminal) p.append('terminal', x.terminal);
     if (x.method) p.append('payment_method', x.method); if (x.q.trim()) p.append('q', x.q.trim());
     try { const r = await axiosClient.get(`/sales/?${p.toString()}`); setRows(listOf(r.data)); } catch (e) { console.error(e); } finally { setLoading(false); }
@@ -150,11 +155,12 @@ export default function SalesInvoicesPage() {
         )}
       </div>
       <div className="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-        <div className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end">
+        <div className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end">
           <label className="text-xs font-bold text-slate-600 space-y-1 block">{T.from}<input type="date" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} className={input + ' w-full'} /></label>
           <label className="text-xs font-bold text-slate-600 space-y-1 block">{T.to}<input type="date" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} className={input + ' w-full'} /></label>
           <label className="text-xs font-bold text-slate-600 space-y-1 block">{T.cashier}<select value={f.cashier} onChange={(e) => setF({ ...f, cashier: e.target.value })} className={input + ' w-full'}><option value="">{T.all}</option>{users.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}</select></label>
           <label className="text-xs font-bold text-slate-600 space-y-1 block">{T.terminal}<select value={f.terminal} onChange={(e) => setF({ ...f, terminal: e.target.value })} className={input + ' w-full'}><option value="">{T.all}</option>{terms.map((t) => <option key={t.id} value={t.id}>{t.name} ({t.code})</option>)}</select></label>
+          <label className="text-xs font-bold text-slate-600 space-y-1 block">الوردية<select value={f.shift} onChange={(e) => setF({ ...f, shift: e.target.value })} className={input + ' w-full'}><option value="">كل الورديات (حسب التاريخ)</option>{shiftList.map((s) => <option key={s.id} value={s.id}>{s.shift_code}{s.status === 'OPEN' ? ' (مفتوحة)' : ''}</option>)}</select></label>
           <label className="text-xs font-bold text-slate-600 space-y-1 block">{T.method}<select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })} className={input + ' w-full'}><option value="">{T.all}</option>{methods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
         </div>
         <div className="flex flex-wrap items-center gap-2">

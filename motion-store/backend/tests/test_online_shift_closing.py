@@ -173,3 +173,22 @@ class PerfumeSalesReportTest(StockBandsFollowSalesTest):
         self.assertEqual(cards['🏪 بيع عادي في المحل'], 50.0)
         self.assertEqual(cards['إجمالي البرفانات'], 300.0)
         self.assertEqual((r['totals']['amount'], r['totals']['pcs']), (300.0, 6))
+
+
+class InvoicesByShiftTest(StockBandsFollowSalesTest):
+    def test_invoices_filtered_by_shift(self):
+        from rest_framework.test import APIClient
+        from apps.users.models import User
+        self._stock(self.shop, 20, 10)
+        code = self._code()
+        boss = User.objects.create_user(username="boss6", password="Pass2026Password", role="ADMIN", tenant=self.tenant)
+        item = [{'piece_item_id': code.id, 'quantity_pieces': 1, 'weight_kg': '0', 'unit_price': Decimal('50.00'), 'price_mode': 'PIECE'}]
+        s1 = open_shift(self.terminal.id, self.user, Decimal('500.00'))
+        process_pos_sale(shift_id=s1.id, cashier=self.user, items_data=item, payments_data=[{'payment_method': self.pm_cash, 'amount': Decimal('50.00')}])
+        s1.status = 'CLOSED'; s1.save()
+        s2 = open_shift(self.terminal.id, self.user, Decimal('500.00'))
+        process_pos_sale(shift_id=s2.id, cashier=self.user, items_data=item, payments_data=[{'payment_method': self.pm_cash, 'amount': Decimal('50.00')}])
+        process_pos_sale(shift_id=s2.id, cashier=self.user, items_data=item, payments_data=[{'payment_method': self.pm_cash, 'amount': Decimal('50.00')}])
+        c = APIClient(); c.force_authenticate(user=boss)
+        r = c.get(f'/api/v1/sales/?all=1&shift={s2.id}')
+        self.assertEqual(len(r.data), 2)

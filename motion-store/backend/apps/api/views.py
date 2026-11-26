@@ -1558,6 +1558,8 @@ class SaleInvoiceViewSet(BaseTenantViewSet):
             qs = qs.filter(pos_terminal_id=p['terminal'])
         if p.get('customer'):
             qs = qs.filter(customer_id=p['customer'])
+        if p.get('shift'):  # SHIFT_FILTER: exactly the invoices of one shift (what the shift closing counts)
+            qs = qs.filter(shift_id=p['shift'])
         if p.get('payment_method'):
             qs = qs.filter(id__in=SalePayment.objects.filter(payment_method_id=p['payment_method']).values('sale_invoice_id'))
         q = (p.get('q') or '').strip()
