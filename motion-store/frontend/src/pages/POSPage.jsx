@@ -31,7 +31,8 @@ const bxgyPart = (v) => {
   return [m[2] ? Number(m[2]) : 1, arNorm(m[1])];
 };
 const bxgyItems = (cart, sel, bq, bi, gq, gi) => {
-  const hit = (l, txt) => !!txt && (arNorm(l.code) === txt || arNorm(l.name).includes(txt));
+  const tight = (s) => s.replace(/\s+/g, '');  // 'سويتشيرت' = 'سويت شيرت'
+  const hit = (l, txt) => !!txt && (arNorm(l.code) === txt || tight(arNorm(l.name)).includes(tight(txt)));
   const units = (arr) => { const u = []; arr.forEach((l) => { if (l.mode === 'PIECE') { for (let i = 0; i < num(l.qty); i += 1) u.push(num(l.price)); } else u.push(num(l.kg) * num(l.price)); }); return u; };
   bq = bq || 1; gq = gq || 1;
   const giftLines = gi ? cart.filter((l) => hit(l, gi)) : [];

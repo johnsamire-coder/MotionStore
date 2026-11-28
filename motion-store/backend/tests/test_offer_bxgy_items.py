@@ -17,6 +17,9 @@ class BuyItemGetItemTest(SimpleTestCase):
         self.assertEqual(_offer_disc_py(self.o, [L('بنطلون جوكن', 250), L('بلوزة', 100)], 0), 0)
         self.assertEqual(_offer_disc_py(self.o, [L('سويت شيرت', 400, 2), L('بنطلون جوكن', 250), L('بنطلون جوكن اسود', 230)], 0), 480)
 
+    def test_spelling_differences(self):
+        self.assertEqual(_offer_disc_py(self.o, [L('سويتشيرت 1', 650), L('بنطلون  جوكن 4', 450)], 0), 450)
+
     def test_numbers_still_work(self):
         o = S(offer_type='BXGY', params={'buy': '2', 'get': '1', 'getPct': '100'}, targets={}, max_discount=None)
         self.assertEqual(_offer_disc_py(o, [L('a', 100), L('b', 200), L('c', 300)], 0), 100)

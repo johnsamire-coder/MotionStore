@@ -3004,7 +3004,8 @@ def _bxgy_part(v):
 
 def _bxgy_items(lines, sel, bq, bi, gq, gi):
     """ Value of the free units: sets = min(bought units / buy qty, gift units / get qty); the cheapest gift units are free """
-    hit = lambda l, txt: bool(txt) and (_ar_norm(l.get('code')) == txt or txt in _ar_norm(l.get('name')))
+    tight = lambda s: s.replace(' ', '')  # 'سويتشيرت' = 'سويت شيرت'
+    hit = lambda l, txt: bool(txt) and (_ar_norm(l.get('code')) == txt or tight(txt) in tight(_ar_norm(l.get('name'))))
     units = lambda arr: [l['price'] for l in arr if l['mode'] == 'PIECE' for _ in range(int(l['qty']))] + [l['kg'] * l['price'] for l in arr if l['mode'] != 'PIECE']
     bq, gq = bq or 1, gq or 1
     gift_lines = [l for l in lines if hit(l, gi)] if gi else []
