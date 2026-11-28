@@ -20,6 +20,14 @@ class BuyItemGetItemTest(SimpleTestCase):
     def test_spelling_differences(self):
         self.assertEqual(_offer_disc_py(self.o, [L('سويتشيرت 1', 650), L('بنطلون  جوكن 4', 450)], 0), 450)
 
+    def test_item_names_ending_with_a_number(self):
+        """ The shop's names: 'سويت شيرت 1' and 'بنطلون جوكن 6' - the number is part of the name """
+        o = S(offer_type='BXGY', params={'buy': 'سويت شيرت 1', 'get': 'بنطلون جوكن 6', 'getPct': '100'}, targets={}, max_discount=None)
+        self.assertEqual(_offer_disc_py(o, [L('سويت شيرت 1', 650), L('بنطلون جوكن 6', 450)], 0), 450)
+        self.assertEqual(_offer_disc_py(o, [L('سويت شيرت 1', 650)], 0), 0)
+        o2 = S(offer_type='BXGY', params={'buy': 'سويت شيرت 2', 'get': 'بنطلون 1', 'getPct': '100'}, targets={}, max_discount=None)
+        self.assertEqual(_offer_disc_py(o2, [L('سويت شيرت', 650, 2), L('بنطلون', 300)], 0), 300)   # no item called 'سويت شيرت 2': 2 is the qty
+
     def test_numbers_still_work(self):
         o = S(offer_type='BXGY', params={'buy': '2', 'get': '1', 'getPct': '100'}, targets={}, max_discount=None)
         self.assertEqual(_offer_disc_py(o, [L('a', 100), L('b', 200), L('c', 300)], 0), 100)

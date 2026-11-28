@@ -3002,10 +3002,23 @@ def _bxgy_part(v):
         return (float(m.group(2)) if m.group(2) else 1.0), _ar_norm(m.group(1))
 
 
+def _bxgy_hit(l, txt):
+    tight = lambda s: s.replace(' ', '')  # 'سويتشيرت' = 'سويت شيرت'
+    return bool(txt) and (_ar_norm(l.get('code')) == txt or tight(txt) in tight(_ar_norm(l.get('name'))))
+
+
+def _bxgy_resolve(v, lines):
+    """ 'بنطلون جوكن 6' is an item NAME when an item in the invoice is called that (qty 1); otherwise the last number is the qty """
+    q, item = _bxgy_part(v)
+    full = _ar_norm(str(v if v is not None else '').translate(str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789')))
+    if item and full != item and any(_bxgy_hit(l, full) for l in lines):
+        return 1.0, full
+    return q, item
+
+
 def _bxgy_items(lines, sel, bq, bi, gq, gi):
     """ Value of the free units: sets = min(bought units / buy qty, gift units / get qty); the cheapest gift units are free """
-    tight = lambda s: s.replace(' ', '')  # 'سويتشيرت' = 'سويت شيرت'
-    hit = lambda l, txt: bool(txt) and (_ar_norm(l.get('code')) == txt or tight(txt) in tight(_ar_norm(l.get('name'))))
+    hit = _bxgy_hit
     units = lambda arr: [l['price'] for l in arr if l['mode'] == 'PIECE' for _ in range(int(l['qty']))] + [l['kg'] * l['price'] for l in arr if l['mode'] != 'PIECE']
     bq, gq = bq or 1, gq or 1
     gift_lines = [l for l in lines if hit(l, gi)] if gi else []
@@ -3028,7 +3041,7 @@ def _offer_disc_py(o, lines, subtotal):
     if ty == 'QTY':
         if sum(l['qty'] for l in sel if l['mode'] == 'PIECE') >= P('minQty'): d = sum(lt(l) for l in sel) * P('pct') / 100
     elif ty == 'BXGY':
-        bq, bi = _bxgy_part((o.params or {}).get('buy')); gq, gi = _bxgy_part((o.params or {}).get('get'))
+        bq, bi = _bxgy_resolve((o.params or {}).get('buy'), lines); gq, gi = _bxgy_resolve((o.params or {}).get('get'), lines)
         if bi or gi:  # BXGY_ITEMS: buy one item, get another (the cheapest of it) at the discount
             d = _bxgy_items(lines, sel, bq, bi, gq, gi) * (P('getPct') or 100) / 100
         else:

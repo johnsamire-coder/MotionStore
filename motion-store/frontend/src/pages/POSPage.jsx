@@ -30,9 +30,17 @@ const bxgyPart = (v) => {
   const m = s.match(/^(.*?)\s*(\d+)?\s*$/);
   return [m[2] ? Number(m[2]) : 1, arNorm(m[1])];
 };
+const bxgyTight = (s) => s.replace(/\s+/g, '');  // 'سويتشيرت' = 'سويت شيرت'
+const bxgyHit = (l, txt) => !!txt && (arNorm(l.code) === txt || bxgyTight(arNorm(l.name)).includes(bxgyTight(txt)));
+// 'بنطلون جوكن 6' is an item NAME when an item in the invoice is called that (qty 1); otherwise the last number is the qty
+const bxgyResolve = (v, cart) => {
+  const [q, item] = bxgyPart(v);
+  const full = arNorm(String(v ?? '').replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  if (item && full !== item && cart.some((l) => bxgyHit(l, full))) return [1, full];
+  return [q, item];
+};
 const bxgyItems = (cart, sel, bq, bi, gq, gi) => {
-  const tight = (s) => s.replace(/\s+/g, '');  // 'سويتشيرت' = 'سويت شيرت'
-  const hit = (l, txt) => !!txt && (arNorm(l.code) === txt || tight(arNorm(l.name)).includes(tight(txt)));
+  const hit = bxgyHit;
   const units = (arr) => { const u = []; arr.forEach((l) => { if (l.mode === 'PIECE') { for (let i = 0; i < num(l.qty); i += 1) u.push(num(l.price)); } else u.push(num(l.kg) * num(l.price)); }); return u; };
   bq = bq || 1; gq = gq || 1;
   const giftLines = gi ? cart.filter((l) => hit(l, gi)) : [];
@@ -50,7 +58,7 @@ function offerDiscount(o, cart, subtotal) {
   switch (o.offer_type) {
     case 'QTY': { const pcs = lines.filter((l) => l.mode === 'PIECE').reduce((a, l) => a + num(l.qty), 0); if (pcs >= P(o, 'minQty')) d = sumLines(lines) * P(o, 'pct') / 100; break; }
     case 'BXGY': {
-      const [bq, bi] = bxgyPart((o.params || {}).buy); const [gq, gi] = bxgyPart((o.params || {}).get);
+      const [bq, bi] = bxgyResolve((o.params || {}).buy, cart); const [gq, gi] = bxgyResolve((o.params || {}).get, cart);
       if (bi || gi) { d = bxgyItems(cart, lines, bq, bi, gq, gi) * (P(o, 'getPct') || 100) / 100; break; }  // BXGY_ITEMS
       const units = []; lines.filter((l) => l.mode === 'PIECE').forEach((l) => { for (let i = 0; i < num(l.qty); i += 1) units.push(num(l.price)); });
       units.sort((a, b) => b - a); const g = P(o, 'buy') + P(o, 'get');
