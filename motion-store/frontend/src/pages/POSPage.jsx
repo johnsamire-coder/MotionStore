@@ -21,6 +21,26 @@ const HOLD_KEY = (id) => `ms_pos_held_${id}`;
 const lineTotal = (l) => (l.mode === 'PIECE' ? num(l.qty) * num(l.price) : num(l.kg) * num(l.price));
 const matches = (l, t = {}) => (!t.kind || l.kind === t.kind) && (!t.segment || l.segment === t.segment) && (!t.brand || l.brand === t.brand) && (!t.grade || l.grade === t.grade) && (!t.season || l.season === t.season);
 const P = (o, k) => num((o.params || {})[k]);
+// BXGY_ITEMS: 'buy' / 'get' may be a number ('2') or an item and a quantity ('سويت شيرت 1')
+const arNorm = (s) => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ـ/g, '').replace(/\s+/g, ' ').trim();
+const bxgyPart = (v) => {
+  const s = String(v ?? '').trim().replace(/[٠-٩]/g, (d) => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  if (!s) return [0, ''];
+  if (!Number.isNaN(Number(s))) return [Number(s), ''];
+  const m = s.match(/^(.*?)\s*(\d+)?\s*$/);
+  return [m[2] ? Number(m[2]) : 1, arNorm(m[1])];
+};
+const bxgyItems = (cart, sel, bq, bi, gq, gi) => {
+  const hit = (l, txt) => !!txt && (arNorm(l.code) === txt || arNorm(l.name).includes(txt));
+  const units = (arr) => { const u = []; arr.forEach((l) => { if (l.mode === 'PIECE') { for (let i = 0; i < num(l.qty); i += 1) u.push(num(l.price)); } else u.push(num(l.kg) * num(l.price)); }); return u; };
+  bq = bq || 1; gq = gq || 1;
+  const giftLines = gi ? cart.filter((l) => hit(l, gi)) : [];
+  let buyLines = bi ? cart.filter((l) => hit(l, bi)) : sel.filter((l) => !giftLines.includes(l));
+  if (!gi) { const u = units(buyLines).sort((a, b) => b - a); const sets = Math.floor(u.length / (bq + gq)); return sets ? u.slice(u.length - sets * gq).reduce((a, x) => a + x, 0) : 0; }
+  buyLines = buyLines.filter((l) => !giftLines.includes(l));
+  const sets = Math.floor(Math.min(units(buyLines).length / bq, units(giftLines).length / gq));
+  return sets ? units(giftLines).sort((a, b) => a - b).slice(0, sets * gq).reduce((a, x) => a + x, 0) : 0;
+};
 function offerDiscount(o, cart, subtotal) {
   const lines = cart.filter((l) => matches(l, o.targets || {}));
   const sumLines = (arr) => arr.reduce((a, l) => a + lineTotal(l), 0);
@@ -29,6 +49,8 @@ function offerDiscount(o, cart, subtotal) {
   switch (o.offer_type) {
     case 'QTY': { const pcs = lines.filter((l) => l.mode === 'PIECE').reduce((a, l) => a + num(l.qty), 0); if (pcs >= P(o, 'minQty')) d = sumLines(lines) * P(o, 'pct') / 100; break; }
     case 'BXGY': {
+      const [bq, bi] = bxgyPart((o.params || {}).buy); const [gq, gi] = bxgyPart((o.params || {}).get);
+      if (bi || gi) { d = bxgyItems(cart, lines, bq, bi, gq, gi) * (P(o, 'getPct') || 100) / 100; break; }  // BXGY_ITEMS
       const units = []; lines.filter((l) => l.mode === 'PIECE').forEach((l) => { for (let i = 0; i < num(l.qty); i += 1) units.push(num(l.price)); });
       units.sort((a, b) => b - a); const g = P(o, 'buy') + P(o, 'get');
       if (g > 0 && P(o, 'get') > 0) { const sets = Math.floor(units.length / g); const free = units.slice(units.length - sets * P(o, 'get')); d = free.reduce((a, x) => a + x, 0) * (P(o, 'getPct') || 100) / 100; }

@@ -2980,6 +2980,43 @@ class ReportsV2ViewSet(_rvs.ViewSet):
             return Response({'detail': 'التقرير ده مش موجود'}, status=404)
         return Response(out)
 
+def _ar_norm(s):
+    import re
+    s = str(s or '').lower()
+    for a, b in (('أ', 'ا'), ('إ', 'ا'), ('آ', 'ا'), ('ة', 'ه'), ('ى', 'ي'), ('ـ', '')):
+        s = s.replace(a, b)
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def _bxgy_part(v):
+    """ BXGY_ITEMS: '2' -> (2, '') ; 'سويت شيرت 1' -> (1, 'سويت شيرت') ; 'بنطلون' -> (1, 'بنطلون') """
+    import re
+    s = str(v if v is not None else '').strip()
+    s = s.translate(str.maketrans('٠١٢٣٤٥٦٧٨٩', '0123456789'))
+    if not s:
+        return 0, ''
+    try:
+        return float(s), ''
+    except ValueError:
+        m = re.match(r'^(.*?)\s*(\d+)?\s*$', s)
+        return (float(m.group(2)) if m.group(2) else 1.0), _ar_norm(m.group(1))
+
+
+def _bxgy_items(lines, sel, bq, bi, gq, gi):
+    """ Value of the free units: sets = min(bought units / buy qty, gift units / get qty); the cheapest gift units are free """
+    hit = lambda l, txt: bool(txt) and (_ar_norm(l.get('code')) == txt or txt in _ar_norm(l.get('name')))
+    units = lambda arr: [l['price'] for l in arr if l['mode'] == 'PIECE' for _ in range(int(l['qty']))] + [l['kg'] * l['price'] for l in arr if l['mode'] != 'PIECE']
+    bq, gq = bq or 1, gq or 1
+    gift_lines = [l for l in lines if hit(l, gi)] if gi else []
+    buy_lines = [l for l in lines if hit(l, bi)] if bi else [l for l in sel if l not in gift_lines]
+    if not gi:  # buy N of an item, get M more of the same item
+        u = sorted(units(buy_lines), reverse=True); sets = int(len(u) // (bq + gq))
+        return sum(u[len(u) - int(sets * gq):]) if sets else 0.0
+    buy_lines = [l for l in buy_lines if l not in gift_lines]
+    sets = int(min(len(units(buy_lines)) // bq, len(units(gift_lines)) // gq))
+    return sum(sorted(units(gift_lines))[:int(sets * gq)]) if sets else 0.0
+
+
 def _offer_disc_py(o, lines, subtotal):
     P = lambda k: float(((o.params or {}).get(k)) or 0)
     t = o.targets or {}
@@ -2990,10 +3027,14 @@ def _offer_disc_py(o, lines, subtotal):
     if ty == 'QTY':
         if sum(l['qty'] for l in sel if l['mode'] == 'PIECE') >= P('minQty'): d = sum(lt(l) for l in sel) * P('pct') / 100
     elif ty == 'BXGY':
-        units = sorted([l['price'] for l in sel if l['mode'] == 'PIECE' for _ in range(int(l['qty']))], reverse=True); g = P('buy') + P('get')
-        if g > 0 and P('get') > 0:
-            sets = int(len(units) // g); free = units[len(units) - int(sets * P('get')):] if sets else []
-            d = sum(free) * (P('getPct') or 100) / 100
+        bq, bi = _bxgy_part((o.params or {}).get('buy')); gq, gi = _bxgy_part((o.params or {}).get('get'))
+        if bi or gi:  # BXGY_ITEMS: buy one item, get another (the cheapest of it) at the discount
+            d = _bxgy_items(lines, sel, bq, bi, gq, gi) * (P('getPct') or 100) / 100
+        else:
+            units = sorted([l['price'] for l in sel if l['mode'] == 'PIECE' for _ in range(int(l['qty']))], reverse=True); g = P('buy') + P('get')
+            if g > 0 and P('get') > 0:
+                sets = int(len(units) // g); free = units[len(units) - int(sets * P('get')):] if sets else []
+                d = sum(free) * (P('getPct') or 100) / 100
     elif ty == 'WKG':
         w = [l for l in sel if l['mode'] == 'KG']
         if sum(l['kg'] for l in w) >= P('minKg') and P('kgPrice') > 0: d = cheaper(w, P('kgPrice'))
@@ -3036,14 +3077,14 @@ def _verify_checkout(tenant, data, terminal):
             if not pc:
                 return 'فيه قطعة مش موجودة'
             official = float(pc.price_per_piece if mode == 'PIECE' else pc.price_per_kg)
-            lines.append({'mode': mode, 'qty': qty, 'kg': kg, 'price': price, 'code': pc.code, 'bundle': it.get('bundle_label'), 'kind': pc.source_kind, 'segment': pc.segment, 'brand': pc.brand, 'grade': None, 'season': pc.season})
+            lines.append({'mode': mode, 'qty': qty, 'kg': kg, 'price': price, 'code': pc.code, 'name': it.get('display_name') or pc.name, 'bundle': it.get('bundle_label'), 'kind': pc.source_kind, 'segment': pc.segment, 'brand': pc.brand, 'grade': None, 'season': pc.season})
         else:
             si = StockItem.objects.filter(tenant=tenant, pk=it.get('stock_item_id')).select_related('product', 'source_lot__purchase_line_item').first()
             if not si:
                 return 'فيه صنف مش موجود'
             official = float(ser.get_selling_price_per_kg(si) or 0)
             li = gv_li = getattr(si.source_lot, 'purchase_line_item', None) if si.source_lot_id else None
-            lines.append({'mode': 'KG', 'qty': qty, 'kg': kg, 'price': price, 'code': si.product.code or '', 'bundle': it.get('bundle_label'), 'kind': getattr(li, 'purchase_kind', None) or 'BALE',
+            lines.append({'mode': 'KG', 'qty': qty, 'kg': kg, 'price': price, 'code': si.product.code or '', 'name': it.get('display_name') or si.product.name, 'bundle': it.get('bundle_label'), 'kind': getattr(li, 'purchase_kind', None) or 'BALE',
                           'segment': getattr(li, 'segment', None), 'brand': getattr(li, 'brand', None), 'grade': si.grade, 'season': None})
         if abs(price - official) > 0.005 and not (it.get('promo_price') and mode == 'PIECE' and _promo_ok(tenant, price)):
             price_changed = True
